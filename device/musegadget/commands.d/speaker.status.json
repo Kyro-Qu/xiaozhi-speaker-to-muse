@@ -1,0 +1,5 @@
+{
+  "description": "Read the Xiaozhi speaker's current state: playback state and now-playing info, volume, voice assistant state, Wi-Fi SSID/signal, Bluetooth, CPU temperature, free memory. Returns the speaker's status JSON.",
+  "exec": ["/usr/bin/wget", "-qO-", "http://127.0.0.1/api/v1/status"],
+  "timeout_ms": 8000
+}

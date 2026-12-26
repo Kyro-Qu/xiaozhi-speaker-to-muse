@@ -1,0 +1,6 @@
+{
+  "description": "Control what the Xiaozhi speaker is playing: pause or resume, stop, skip to the next or previous track/station.",
+  "exec": ["/userdata/musegadget/bin/speaker_post", "/api/v1/player"],
+  "required": {"action": {"type": "string", "description": "One of: toggle (pause/resume), stop, next, previous."}},
+  "timeout_ms": 8000
+}

@@ -1,0 +1,74 @@
+#!/bin/sh
+# Muse Gadget drop-in helper: forward stdin JSON to speaker_app HTTP API when running,
+# or fall back cleanly to local ALSA control in standalone Muse voice mode.
+# $1 = API path, e.g. /api/v1/volume
+DATA=$(cat)
+PATH_API="$1"
+VOL_FILE=/tmp/muse_volume
+
+# 1. Try stock speaker_app first (short timeout)
+OUT=$(/usr/bin/wget -qO- -T 2 --header 'Content-Type: application/json' --post-data "$DATA" "http://127.0.0.1${PATH_API}" 2>/dev/null)
+if [ $? -eq 0 ] && [ -n "$OUT" ]; then
+  printf '%s\n' "$OUT"
+  exit 0
+fi
+
+# 2. Standalone Muse voice mode fallback (ALSA)
+case "$PATH_API" in
+  /api/v1/volume)
+    # Extract integer level from JSON {"level": 50}
+    LEVEL=$(printf '%s' "$DATA" | sed -n 's/.*"level"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+    if [ -z "$LEVEL" ]; then
+      echo '{"ok":false,"error":"missing level"}'
+      exit 1
+    fi
+    [ "$LEVEL" -lt 0 ] 2>/dev/null && LEVEL=0
+    [ "$LEVEL" -gt 100 ] 2>/dev/null && LEVEL=100
+
+    # Map 0..100 -> Master Playback Volume (0..99) and DAC HPOUT (0..30)
+    if [ "$LEVEL" -eq 0 ]; then
+      amixer -c 0 cset name='Speaker Switch' off >/dev/null 2>&1 || true
+      amixer -c 0 cset name='Master Playback Volume' 0,0 >/dev/null 2>&1 || true
+      amixer -c 0 cset name='DAC HPOUT Left Volume' 0 >/dev/null 2>&1 || true
+      amixer -c 0 cset name='DAC HPOUT Right Volume' 0 >/dev/null 2>&1 || true
+    else
+      MVOL=$(( LEVEL * 99 / 100 ))
+      # Keep DAC HPOUT in a clean range (10..28 for 1..100 so soft levels remain audible)
+      HVOL=$(( 8 + LEVEL * 20 / 100 ))
+      [ "$HVOL" -gt 30 ] && HVOL=30
+      amixer -c 0 cset name='Speaker Switch' on >/dev/null 2>&1 || true
+      amixer -c 0 cset name='Master Playback Volume' "${MVOL},${MVOL}" >/dev/null 2>&1 || true
+      amixer -c 0 cset name='DAC HPOUT Left Volume' "$HVOL" >/dev/null 2>&1 || true
+      amixer -c 0 cset name='DAC HPOUT Right Volume' "$HVOL" >/dev/null 2>&1 || true
+    fi
+    printf '%s\n' "$LEVEL" > "$VOL_FILE"
+    printf '{"ok":true,"volume":%s,"mode":"muse_alsa"}\n' "$LEVEL"
+    exit 0
+    ;;
+  /api/v1/announce)
+    # Extract text from JSON {"text":"..."} and play via Baidu Fanyi TTS + mpg123
+    TEXT=$(printf '%s' "$DATA" | sed -n 's/.*"text"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    if [ -z "$TEXT" ]; then
+      echo '{"ok":false,"error":"missing text"}'
+      exit 1
+    fi
+    # URL-encode UTF-8 text without spawning Python (low RAM safe)
+    ENC=$(printf '%s' "$TEXT" | od -An -tx1 | tr -d ' \n' | sed 's/../%&/g')
+    if /usr/bin/wget -q -T 8 -O /tmp/muse_ann.mp3 "http://fanyi.baidu.com/gettts?lan=zh&text=${ENC}&spd=5&source=web" 2>/dev/null && [ -s /tmp/muse_ann.mp3 ]; then
+      mpg123 -q -o alsa -a default /tmp/muse_ann.mp3 >/dev/null 2>&1
+      rm -f /tmp/muse_ann.mp3
+      echo '{"ok":true,"mode":"muse_alsa"}'
+      exit 0
+    fi
+    echo '{"ok":false,"error":"tts fetch failed"}'
+    exit 1
+    ;;
+  /api/v1/player|/api/v1/music/pause)
+    echo '{"ok":false,"error":"speaker_app is stopped in standalone Muse voice mode"}'
+    exit 1
+    ;;
+  *)
+    echo '{"ok":false,"error":"speaker_app is not running"}'
+    exit 1
+    ;;
+esac

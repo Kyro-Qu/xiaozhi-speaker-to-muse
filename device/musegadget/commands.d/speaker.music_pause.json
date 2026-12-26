@@ -1,0 +1,6 @@
+{
+  "description": "Pause or resume the music currently loaded on the Xiaozhi speaker without stopping it (keeps the track position).",
+  "exec": ["/userdata/musegadget/bin/speaker_post", "/api/v1/music/pause"],
+  "required": {"on": {"type": "boolean", "description": "true to pause the music, false to resume it."}},
+  "timeout_ms": 8000
+}

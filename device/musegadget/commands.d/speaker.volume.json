@@ -1,0 +1,6 @@
+{
+  "description": "Set the Xiaozhi speaker's playback volume.",
+  "exec": ["/userdata/musegadget/bin/speaker_post", "/api/v1/volume"],
+  "required": {"level": {"type": "integer", "description": "New volume, 0 (mute) to 100 (maximum)."}},
+  "timeout_ms": 8000
+}

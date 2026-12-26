@@ -1,0 +1,55 @@
+# 凭据与设备导出（绝不能提交）
+sdk_token
+pairing.json
+identity.json
+access_token
+*.token
+wpa_supplicant.conf
+app.json
+device/backups/
+
+# 设备二进制 / 大文件
+runtime.tar.gz
+bluetoothd
+bluetoothd.orig
+bluetoothd-patched
+libmuse_wakeword.so
+ww-run
+*.so
+*.so.*
+wakeword-build/
+
+# 日志 / 录音 / 图片（可能含 IP、设备名、声音）
+*.log
+*.log.*
+*.wav
+*.mp3
+*.raw
+*.pcm
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+# 备份与临时文件
+*.bak
+*.bak-*
+*.bak.*
+*.orig
+*.patched
+*.tmp
+*.swp
+*~
+.certs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

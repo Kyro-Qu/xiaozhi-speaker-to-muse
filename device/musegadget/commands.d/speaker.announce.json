@@ -1,0 +1,6 @@
+{
+  "description": "Make the Xiaozhi speaker say a short message aloud using its text-to-speech voice.",
+  "exec": ["/userdata/musegadget/bin/speaker_post", "/api/v1/announce"],
+  "required": {"text": {"type": "string", "description": "The message to speak aloud."}},
+  "timeout_ms": 15000
+}

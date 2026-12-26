@@ -1,0 +1,118 @@
+#!/bin/sh
+# Safe autoboot wrapper for RK3308 speaker_app.
+# When /userdata/musegadget/autoboot_muse exists, boots into standalone Muse voice mode.
+# Remove that flag file (or run restore_speaker.sh) to revert cleanly to stock speaker_app.orig.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ORIG=/oem/bin/speaker_app.orig
+FLAG=/userdata/musegadget/autoboot_muse
+D=/userdata/musegadget
+LOG=/tmp/muse_voice.log
+
+if [ ! -f "$FLAG" ]; then
+  exec "$ORIG" "$@"
+fi
+
+# Rotate the log kept in tmpfs (56 MB) so long uptimes cannot exhaust RAM
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 196608 ]; then
+  mv -f "$LOG" "$LOG.1"
+fi
+
+echo "=== muse_boot wrapper entered (uptime=$(cat /proc/uptime 2>/dev/null)) ===" >> "$LOG"
+
+# 1. Wait for wlan0 interface (max 20s)
+i=0
+while [ ! -d /sys/class/net/wlan0 ] && [ "$i" -lt 20 ]; do
+  sleep 1
+  i=$((i + 1))
+done
+echo "muse_boot: wlan0 check done after ${i}s (exists=$(test -d /sys/class/net/wlan0 && echo yes || echo no))" >> "$LOG"
+
+if [ -d /sys/class/net/wlan0 ]; then
+  /sbin/ifconfig wlan0 up >/dev/null 2>&1 || true
+  if [ -f /userdata/cfg/wpa_supplicant.conf ]; then
+    # Boot scripts (S40network) may start a stale wpa_supplicant with wrong config;
+    # kill it and restart with /userdata/cfg/wpa_supplicant.conf (same as stock speaker_app).
+    killall wpa_supplicant hostapd dnsmasq >/dev/null 2>&1 || true
+    sleep 1
+    rm -f /var/run/wpa_supplicant/wlan0 /run/wpa_supplicant/wlan0
+    /usr/sbin/wpa_supplicant -B -i wlan0 -c /userdata/cfg/wpa_supplicant.conf -P /var/run/wpa_supplicant.wlan0.pid >> "$LOG" 2>&1
+    echo "muse_boot: restarted wpa_supplicant rc=$? pid=$(pidof wpa_supplicant 2>/dev/null)" >> "$LOG"
+  else
+    echo "muse_boot: /userdata/cfg/wpa_supplicant.conf missing!" >> "$LOG"
+  fi
+  # Wait up to 45s for an IPv4 address; trigger dhcpcd -n wlan0 every 3s
+  j=0
+  IP=""
+  while [ "$j" -lt 45 ]; do
+    if [ $((j % 3)) -eq 0 ]; then
+      /sbin/dhcpcd -n wlan0 >/dev/null 2>&1 &
+    fi
+    IP=$(/sbin/ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n 1)
+    [ -n "$IP" ] && break
+    sleep 1
+    j=$((j + 1))
+  done
+  if [ -z "$IP" ]; then
+    echo "muse_boot: wlan0 got no IP in 45s (wpa=$(pidof wpa_supplicant 2>/dev/null)); falling back to stock speaker_app.orig" >> "$LOG"
+    exec "$ORIG" "$@"
+  fi
+  echo "muse_boot: wlan0 ready IP=$IP after ${j}s" >> "$LOG"
+fi
+
+# 2. Tune RK3308 speaker & microphone analog frontend (match stock speaker_app.orig 4-group ADC init)
+/usr/bin/amixer -c 0 sset 'Speaker' on >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 sset 'Headphone' on >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='Main Mic Switch' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 sset 'ADC MICBIAS1' on >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 sset 'ADC MICBIAS2' on >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC Main MICBIAS' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 0 Left Volume' 24 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 0 Right Volume' 24 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 1 Left Volume' 12 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 1 Right Volume' 12 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 2 Left Volume' 14 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 2 Right Volume' 14 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 3 Left Volume' 14 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC ALC Group 3 Right Volume' 14 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 0 Left Gain' 3 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 0 Right Gain' 3 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 1 Left Gain' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 1 Right Gain' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 2 Left Gain' 3 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 2 Right Gain' 3 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 3 Left Gain' 3 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 3 Right Gain' 3 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 0 Left Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 0 Right Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 1 Left Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 1 Right Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 2 Left Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 2 Right Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 3 Left Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC MIC Group 3 Right Switch' 0 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC Group 0 HPF Cut-off' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC Group 1 HPF Cut-off' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC Group 2 HPF Cut-off' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='ADC Group 3 HPF Cut-off' 1 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='DAC HPOUT Left Volume' 22 >/dev/null 2>&1 || true
+/usr/bin/amixer -c 0 cset name='DAC HPOUT Right Volume' 22 >/dev/null 2>&1 || true
+if [ ! -f /tmp/muse_volume ]; then
+  echo '{"level":70}' | "$D/bin/speaker_post" /api/v1/volume >/dev/null 2>&1 || true
+fi
+
+# 3. Ensure Muse runtime exists, else fall back cleanly to stock
+if [ ! -x /userdata/runtime/usr/bin/python3.9 ] || [ ! -f "$D/muse_voice.py" ]; then
+  echo "muse_boot: Muse runtime missing; falling back to stock speaker_app.orig" >> "$LOG"
+  exec "$ORIG" "$@"
+fi
+
+# 4. Run Muse voice daemon in foreground so S99speaker.sh supervisor keeps it alive
+. /userdata/runtime/musegadget-env.sh
+# Optional tuning profile (sourced from flash): e.g. VOICE_EXTRA_ARGS="--wake-engine meta --mic-mix ch1 --agc off"
+# gives instant A/B or rollback without touching muse_voice.py.
+VOICE_EXTRA_ARGS=""
+[ -f "$D/voice_tuning.env" ] && . "$D/voice_tuning.env"
+export MUSE_WAKEWORD_LIBRARY="$D/libmuse_wakeword.so"
+echo "$$" > /tmp/muse_voice.pid
+echo "=== muse_boot launching muse_voice.py $(date -u) ===" >> "$LOG"
+exec /userdata/runtime/usr/bin/python3.9 "$D/muse_voice.py" ${VOICE_EXTRA_ARGS:-} >> "$LOG" 2>&1

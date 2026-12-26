@@ -1,0 +1,22 @@
+#!/bin/sh
+# Return speaker status JSON: prefer stock speaker_app, else standalone Muse ALSA status.
+OUT=$(/usr/bin/wget -qO- -T 2 http://127.0.0.1/api/v1/status 2>/dev/null)
+if [ $? -eq 0 ] && [ -n "$OUT" ]; then
+  printf '%s\n' "$OUT"
+  exit 0
+fi
+
+VOL=70
+if [ -f /tmp/muse_volume ]; then
+  V=$(cat /tmp/muse_volume 2>/dev/null)
+  [ -n "$V" ] && VOL="$V"
+else
+  # Infer from Master Playback Volume (0..99)
+  MV=$(amixer -c 0 cget name='Master Playback Volume' 2>/dev/null | sed -n 's/.*: values=\([0-9]*\).*/\1/p' | head -n 1)
+  [ -n "$MV" ] && VOL=$(( MV * 100 / 99 ))
+fi
+MEM_AVAIL=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+IP=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n 1)
+UP=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 0)
+printf '{"ok":true,"state":"idle","mode":"muse_voice","volume":%s,"ip":"%s","uptime_s":%s,"mem_avail_kb":%s,"wakeup":"Hey Muse"}\n' \
+  "$VOL" "${IP:-}" "$UP" "$MEM_AVAIL"
