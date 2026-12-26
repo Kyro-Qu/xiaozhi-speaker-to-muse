@@ -16,7 +16,9 @@
 # Usage: sh pair_with_bluetoothd_patch.sh [timeout_seconds]   (default 1200)
 D=/userdata/musegadget
 T=${1:-1200}
-ALIAS="Xiaozhi-Muse"      # change to anything you like (shown in BLE scan)
+ALIAS="Xiaozhi-Muse"      # pre-pair label; musegadget pair overrides it to MuseGadgetXXXXXX
+                          # (ble_server.py sets Adapter1 Alias and Advertisement LocalName
+                          #  from local_name, which is MuseGadgetXXXXXX for this SDK).
 
 [ -x "$D/bluetoothd-patched" ] || chmod +x "$D/bluetoothd-patched"
 

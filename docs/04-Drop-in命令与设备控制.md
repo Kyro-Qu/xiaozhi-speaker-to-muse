@@ -6,11 +6,11 @@ Muse 的 Linux SDK 内置了 `device.health`、`system.run`、`file.read`、`fil
 
 ## 4.1 Drop-in 命令的工作方式
 
-1. `musegadget` 启动时读取 `MUSEGADGET_COMMANDS_DIR`（本教程是 `/userdata/musegadget/commands.d`）下所有 `*.json`；
+1. `musegadget` 启动时读取 `MUSEGADGET_COMMANDS_DIR`（本教程是 `/userdata/musegadget/commands.d`）下所有 `*.json`（**只在启动时读取一次**：改了 JSON 后要重启 `serve.sh` 或 `muse_voice.py` 才会生效；格式错误的 JSON 只会记录并跳过，不会让服务崩溃）；
 2. 把每个命令的名字、描述、参数 schema 注册给云端（`link.register`）；
 3. 云端决定调用时下发 `link.invoke`，SDK 启动 `exec` 进程；
-4. **参数以 JSON 对象从 stdin 传入**，命令的 stdout 作为结果返回给 Muse；
-5. `exec` 是**无 shell** 的 argv 数组；超时由 `timeout_ms` 控制。
+4. **声明的参数以 JSON 对象从 stdin 传入**；脚本 stdout 如果本身是合法 JSON 对象，会直接作为结果返回给 Muse，否则包装成 `{"output": ...}` 返回。退出码非 0 或超过 `timeout_ms` 视为失败；
+5. `exec` 是**无 shell** 的 argv 数组（文件名长度、格式有限制）。
 
 一个最小示例：
 
@@ -33,7 +33,13 @@ Muse 的 Linux SDK 内置了 `device.health`、`system.run`、`file.read`、`fil
 | `exec` | 是 | 可执行文件与参数数组；参数不要带 shell 语法 |
 | `required` | 否 | 必填参数，键是参数名，值是 JSON Schema 片段（`type`、`description`，也可加 `enum`） |
 | `optional` | 否 | 可选参数，格式同上 |
-| `timeout_ms` | 否 | 默认约 10 s；播报类可给 15000 |
+| `timeout_ms` | 否 | 默认 30 s（`30000`），范围 1～600000 ms；播报类可给 15000 |
+
+**命名与参数限制（来自 SDK `commands.py`）**：
+
+- 命令名必须匹配 `[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+`，长度 ≤ 64，且**不能以 `system.`、`file.`、`device.`、`link.` 开头**（保留给内置命令）；
+- 参数 `type` 支持 `string`、`integer`、`number`、`boolean`、`object`、`array`；单文件 ≤ 64 KB；
+- 文件名就是命令名（如 `speaker.status.json` → `speaker.status`）。
 
 ---
 
@@ -57,11 +63,11 @@ Muse 的 Linux SDK 内置了 `device.health`、`system.run`、`file.read`、`fil
 
 ## 4.3 5 个 `speaker.*` 命令
 
-本仓库 `device/musegadget/commands.d/` 里已经写好，全部由辅助脚本 `/userdata/musegadget/bin/speaker_post` 转发：
+本仓库 `device/musegadget/commands.d/` 里已经写好。`speaker.status` 调用 `bin/speaker_status`，其余 4 个调用 `bin/speaker_post`：
 
 | 文件 | 命令 | 参数 | 作用 |
 |---|---|---|---|
-| `speaker.status.json` | `speaker.status` | — | 优先 `GET 127.0.0.1/api/v1/status`；`speaker_app` 不在时执行 `bin/speaker_status` 返回纯 Muse 模式状态 |
+| `speaker.status.json` | `speaker.status` | — | 执行 `bin/speaker_status`（它先试 `GET 127.0.0.1/api/v1/status`，失败再返回纯 Muse 模式状态） |
 | `speaker.volume.json` | `speaker.volume` | `level` (int 0–100) | 优先 `POST /api/v1/volume`；无 HTTP 服务时直接调 ALSA |
 | `speaker.playback.json` | `speaker.playback` | `action` (string) | `POST /api/v1/player` |
 | `speaker.music_pause.json` | `speaker.music_pause` | `on` (bool) | `POST /api/v1/music/pause` |
@@ -93,7 +99,7 @@ chmod 755 /userdata/musegadget/bin/speaker_post /userdata/musegadget/bin/speaker
 - 先试 `wget -T 2 http://127.0.0.1/api/v1/status`；成功就原样返回原厂 JSON；
 - 否则返回纯 Muse 模式 JSON：`{"ok":true,"state":"idle","mode":"muse_voice","volume":…,"ip":"…","uptime_s":…,"mem_avail_kb":…,"wakeup":"Hey Muse"}`。
   - 音量读 `/tmp/muse_volume`，没有则从 `amixer` 的 Master Playback Volume 反推；
-  - 如果你把唤醒词改成了中文 KWS，记得同步改 `speaker_status` 里的 `wakeup` 字符串（只是展示用途）。
+  - 默认 `wakeup` 字符串是本仓库默认的 `你好贾维斯`；如果你切换成英文 `meta` 引擎，可自行把 `speaker_status` 里的 `wakeup` 改成 `"Hey Muse"`（只是展示用途）。
 
 ---
 
@@ -102,8 +108,8 @@ chmod 755 /userdata/musegadget/bin/speaker_post /userdata/musegadget/bin/speaker
 在设备上直接测（不需要等 Muse 调用）：
 
 ```sh
-# 1) 看命令是否被加载（musegadget 服务模式下会打印命令列表）
-sh /userdata/runtime/musegadget.sh commands.load 2>/dev/null || true
+# 1) 看命令是否被加载：重启服务后看日志里 "commands from ..." 一行
+tail -n 30 /tmp/muse_voice.log 2>/dev/null | grep 'commands from' || tail -n 30 /userdata/musegadget/musegadget.log 2>/dev/null | grep 'commands from'
 
 # 2) 状态
 /usr/bin/wget -qO- http://127.0.0.1/api/v1/status | head -c 400; echo
@@ -132,12 +138,10 @@ printf '{"text":"测试播报"}' | /userdata/musegadget/bin/speaker_post /api/v1
 
 ## 4.5 关于 `speaker.announce` 的两个坑
 
-1. **`/api/v1/announce` 返回 400**：原厂小智靠 `/userdata/cfg/app.json` 里的 `voice.tts_url` 生成语音（支持 `{text}` 占位符）。空闲时该配置可能为空，于是接口返回 `400 Bad Request`。解决：
-   - 可以在 `speaker_announce` 运行时先把它改成可用的 TTS 模板，例如：
-     `https://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=5&source=web`
-     （通过 `POST /api/v1/config` 写入并确认落盘），**注意该接口可能变化且为第三方服务**；
-   - 或者干脆停用原厂 `speaker_app`，用纯 Muse 语音模式，让 `speaker_post` 自己拉 TTS + `mpg123` 播报（已验证更稳定）。
-2. **原厂 `speaker_app` 的 `prompt` 通道不解码 MP3**：即使 `announce` 返回成功后缓存了 `.audio`（其实是 MP3），原厂提示音通道也只会播 WAV，听不到声音。见 docs/05。
+1. **`/api/v1/announce` 返回 400**：原厂小智靠 `/userdata/cfg/app.json` 里的 `voice.tts_url` 生成语音（支持 `{text}` 占位符）。原配置里 `tts_url` 为空，于是接口直接返回 `400 Bad Request`。
+   - 理论上可通过 `POST /api/v1/config` 把 `tts_url` 配成一个返回音频的模板（例如 `http://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=5&source=web`），接口确实会返回 200 并把音频缓存到 `/userdata/announce/*.audio`（会占用紧张的 `/userdata` 空间，需定期清理）。**但这解决不了下面第 2 点的无声问题**；
+   - 所以推荐**直接停用原厂 `speaker_app`（或切到纯 Muse 语音模式）**，让 `speaker_post` 自己拉 TTS MP3 并用 `mpg123` 播放，最稳定。
+2. **原厂 `speaker_app` 的 `prompt` 通道不解码 MP3（实测踩坑）**：虽然配置 `tts_url` 后 `POST /api/v1/announce` 返回 `200 OK {"ok":true}`，云端调用日志也显示 `ok`，但实测原厂 `sources.prompt` 混音通道对这些 MP3 音频显示 `active: False, level: 0`（只真正播放 WAV 文件，原厂 `system_poweron.wav` 和转码后的 WAV 都是 `active: True`）。因此接口“成功”≠ 喇叭真的出声。见 docs/05。
 
 ---
 

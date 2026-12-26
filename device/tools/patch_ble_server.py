@@ -41,7 +41,7 @@ OLD = """        app = Application(bus)
 NEW = """        app = Application(bus)
         # Handle-alignment pad: occupies 6 GATT handles (0x0015-0x001a) before the
         # real service so the real service lands at 0x001b-0x0020, matching the
-        # GATT database the phone may have cached for this adapter (CCCD 0x0020).
+        # GATT database the Muse app cached for this adapter (CCC at 0x0020).
         _pad = Service(bus, "pad", "0000f00d-0000-1000-8000-00805f9b34fb")
         _pad.characteristics.append(Characteristic(
             bus, _pad, 0, "0000f00d-0001-1000-8000-00805f9b34fb", ["write"],

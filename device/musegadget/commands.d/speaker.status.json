@@ -1,5 +1,5 @@
 {
-  "description": "Read the Xiaozhi speaker's current state: playback state and now-playing info, volume, voice assistant state, Wi-Fi SSID/signal, Bluetooth, CPU temperature, free memory. Returns the speaker's status JSON.",
-  "exec": ["/usr/bin/wget", "-qO-", "http://127.0.0.1/api/v1/status"],
+  "description": "Read the Xiaozhi speaker's current state: mode (stock or standalone Muse voice), volume (0-100), IP, uptime, free memory, and wake word. Returns a status JSON.",
+  "exec": ["/userdata/musegadget/bin/speaker_status"],
   "timeout_ms": 8000
 }

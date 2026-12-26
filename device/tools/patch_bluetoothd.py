@@ -15,12 +15,13 @@ So the 512-byte single ATT Write used by Muse's `provision_v2` is rejected with
 work around it with `[GATT] ExchangeMTU = 256`, but BlueZ 5.68's main.c has a
 reversed range check (`if (tmp < max)`) that rejects every value below 517.
 
-This script changes three `cmp` immediate constants (one byte each) in the
-exact binary identified by ORIG_SHA256:
+This script changes three bytes inside three `cmp` instructions (one byte each)
+in the exact binary identified by ORIG_SHA256. (The byte edited is byte 1 of
+the little-endian 4-byte instruction, so the offsets are instruction+1):
 
-    0xbd388:  cmp w22,#0x200  ->  #0x204   (prep_write_cb, pdu len limit 512->516)
-    0xbd39c:  cmp w0,#0x200   ->  #0x204   (prep_write_cb, length+offset limit)
-    0xbe31c:  cmp w23,#0x200  ->  #0x202   (write_cb, length+2 header limit)
+    0xbd389 (insn 0xbd388): cmp w22,#0x200 -> #0x204 (prep_write_cb, pdu len 512->516)
+    0xbd39d (insn 0xbd39c): cmp w0,#0x200  -> #0x204 (prep_write_cb, length+offset 512->516)
+    0xbe31d (insn 0xbe31c): cmp w23,#0x200 -> #0x202 (write_cb, length+2 header limit 512->514)
 
 If your bluetoothd has a different SHA256 (different firmware/disto), DO NOT
 run this blindly: the script will refuse. Compare the disassembly around the
@@ -39,9 +40,9 @@ PATCHED_SHA256 = "87db218a7724e01db43c8c423ce299e701fcef69838121d1a081735579e729
 
 # (file offset, expected original byte, new byte, description)
 PATCHES = [
-    (0xBD388, 0x02, 0x12, "prep_write_cb: cmp #0x200 -> cmp #0x204 (pdu len 512 -> 516)"),
-    (0xBD39C, 0x00, 0x10, "prep_write_cb: cmp #0x200 -> cmp #0x204 (length+offset 512 -> 516)"),
-    (0xBE31C, 0x02, 0x0A, "write_cb: cmp #0x200 -> cmp #0x202 (length incl. 2-byte handle 512 -> 514)"),
+    (0xBD389, 0x02, 0x12, "prep_write_cb (insn 0xbd388): cmp #0x200 -> cmp #0x204 (pdu len 512 -> 516)"),
+    (0xBD39D, 0x00, 0x10, "prep_write_cb (insn 0xbd39c): cmp #0x200 -> cmp #0x204 (length+offset 512 -> 516)"),
+    (0xBE31D, 0x02, 0x0A, "write_cb (insn 0xbe31c): cmp #0x200 -> cmp #0x202 (length incl. 2-byte handle 512 -> 514)"),
 ]
 
 

@@ -41,13 +41,13 @@ BlueZ 5.68 的 `src/gatt-server.c` 在检查 ATT 写长度时，把 ATT 头（ha
 
 ### 解法：给 `bluetoothd` 打 3 个字节的补丁
 
-从设备取出 `/usr/libexec/bluetooth/bluetoothd`（aarch64 PIE、stripped，1,303,088 字节），用 capstone 等反汇编定位内联的 `check_length`，把 3 条 `cmp` 的立即数各改 1 字节：
+从设备取出 `/usr/libexec/bluetooth/bluetoothd`（aarch64 PIE、stripped，1,303,088 字节），用 capstone 等反汇编定位内联的 `check_length`，把 3 条 `cmp` 指令的立即数字节各改 1 字节（AArch64 是小端编码，下表给的是**被改字节本身的文件偏移** = 4 字节指令起始偏移 + 1）：
 
-| 文件偏移 | 原字节 | 新字节 | 含义 |
+| 被改字节文件偏移（指令起始） | 原字节 | 新字节 | 含义 |
 |---|---|---|---|
-| `0xbd388` | `0x02` (`cmp #0x200`) | `0x12` (`cmp #0x204`) | `prep_write_cb`：PDU 长度上限 512 → 516 |
-| `0xbd39c` | `0x00` (`cmp #0x200`) | `0x10` (`cmp #0x204`) | `prep_write_cb`：`length + offset` 上限 512 → 516 |
-| `0xbe31c` | `0x02` (`cmp #0x200`) | `0x0a` (`cmp #0x202`) | `write_cb`：含 2 字节 handle 的长度上限 512 → 514 |
+| `0xbd389`（指令在 `0xbd388`） | `0x02` (`cmp #0x200`) | `0x12` (`cmp #0x204`) | `prep_write_cb`：PDU 长度上限 512 → 516 |
+| `0xbd39d`（指令在 `0xbd39c`） | `0x00` (`cmp #0x200`) | `0x10` (`cmp #0x204`) | `prep_write_cb`：`length + offset` 上限 512 → 516 |
+| `0xbe31d`（指令在 `0xbe31c`） | `0x02` (`cmp #0x200`) | `0x0a` (`cmp #0x202`) | `write_cb`：含 2 字节 handle 的长度上限 512 → 514 |
 
 **只对下面这个二进制生效**（不同固件/发行版请勿盲打）：
 
@@ -68,7 +68,7 @@ sha256sum ./bluetoothd.orig
 
 # 2. 打补丁（在 Linux / macOS / Windows + Python3 都可以）
 python3 device/tools/patch_bluetoothd.py ./bluetoothd.orig ./bluetoothd-patched
-# 期望输出：patched 0xbd388 ... / SHA256 OK: 87db218a...
+# 期望输出：patched 0xbd389 ... / SHA256 OK: 87db218a...
 
 # 3. 上传到设备
 scp ./bluetoothd-patched root@<SPEAKER_IP>:/userdata/musegadget/bluetoothd-patched
@@ -89,9 +89,11 @@ ssh root@<SPEAKER_IP> 'chmod +x /userdata/musegadget/bluetoothd-patched'
 - 需要让适配器可被发现时：
 
 ```sh
-bluetoothctl system-alias "Xiaozhi-Muse"      # 任意名字
+bluetoothctl system-alias "Xiaozhi-Muse"      # 只是配对前的系统标签，任意名字
 bluetoothctl discoverable on
 ```
+
+> **手机蓝牙扫描里看到的名字是 `MuseGadgetXXXXXX`，不是上面的 `Xiaozhi-Muse`**：因为 `musegadget pair` 启动 BLE 时会调用 `ble_server.py` 把 BlueZ 的 `Adapter1.Alias` 设为 `local_name`（`MuseGadgetXXXXXX`）并设置广播 `LocalName`（`MuseGadgetXXXXXX`）。请在 App 内扫码列表里找 `MuseGadgetXXXXXX`。
 
 ---
 
@@ -122,13 +124,18 @@ pad Service 0000f00d-0000-1000-8000-00805f9b34fb
 合计占 0x0015–0x001a，真实服务回到 0x001b–0x0020
 ```
 
-本仓库 `device/tools/patch_ble_server.py` 会检查版本并原地修改 `musegadget/ble_server.py`（同时生成 `.bak-时间戳` 备份）：
+本仓库 `device/tools/patch_ble_server.py` 会检查版本并原地修改 `musegadget/ble_server.py`（同时生成 `.bak-时间戳` 备份）。**最简单的做法是在电脑上对要拷进 runtime 的那份 `ble_server.py` 打补丁**（设备本身没有 Python 3 自带的系统 Python，只有 `/userdata/runtime` 里的 `python3.9`）：
 
 ```bash
-# 在电脑上对源码打补丁，再随 runtime 上传；或者直接 ssh 到设备上对
-# /userdata/runtime/usr/lib/python3.9/site-packages/musegadget/ble_server.py 执行
-python3 device/tools/patch_ble_server.py /path/to/musegadget/ble_server.py
+# 电脑端（已按 docs/02 组装好 runtime 目录时）：
+python3 device/tools/patch_ble_server.py "$OUT/usr/lib/python3.9/site-packages/musegadget/ble_server.py"
+
+# 如果 runtime 已经上传到设备了，且当前没在跑 muse_voice/pair（内存有余量），可以在设备上直接打补丁：
+scp device/tools/patch_ble_server.py root@<SPEAKER_IP>:/tmp/patch_ble_server.py
+ssh root@<SPEAKER_IP> '/userdata/runtime/usr/bin/python3.9 /tmp/patch_ble_server.py /userdata/runtime/usr/lib/python3.9/site-packages/musegadget/ble_server.py; rm -f /tmp/patch_ble_server.py'
 ```
+
+（若设备已经在跑 `muse_voice.py` 且内存很紧，**不要**在设备上再跑 Python 补丁脚本——在电脑端改好后用 `scp` 重新覆盖 `/userdata/runtime/usr/lib/python3.9/site-packages/musegadget/ble_server.py` 即可。）
 
 **关键顺序**：必须**先重启 bluetoothd**（让 `next_handle` 复位到 `0x0015`），**再**启动 `pair`。如果 bluetoothd 没重启就在旧 db 上重新注册，handle 只会继续往后涨（例如 pad 变 `0x001b`、真实服务变 `0x0021`），垫片就失效了。
 
